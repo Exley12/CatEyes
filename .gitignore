@@ -1,0 +1,11 @@
+.cateyes_venv/
+__pycache__/
+*.pyc
+*.png
+*.jpg
+*.jpeg
+*.csv
+*.log
+Data/
+Models/
+Evalutation/
