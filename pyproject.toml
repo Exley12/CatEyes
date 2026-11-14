@@ -1,0 +1,51 @@
+# Tools pip needs in order to build the package
+[build-system]
+requires = ["setuptools>=45", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# Package metadata
+[project]
+name = "cateyes"
+version = "0.1.0"
+description = "Detects whether an image contains a trained visual pattern"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [
+    { name = "Exley12", email = "matthewaexley@gmail.com" },
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+# Everything needed to run cateyes(image)
+dependencies = [
+    "numpy",
+    "pillow",
+    "onnxruntime",
+    # Used for the edge channel computed before inference
+    "torch",
+]
+
+# Links shown on the package page
+[project.urls]
+Repository = "https://github.com/Exley12/CatEyes"
+
+# Extra tools for training and exporting new models: pip install ".[dev]"
+[project.optional-dependencies]
+dev = [
+    "torchvision",
+    "onnx",
+    "onnxscript",
+]
+
+# Ship a single package called cateyes
+[tool.setuptools]
+packages = ["cateyes"]
+
+# The installed cateyes package is built from the cateyes_dev/ folder
+[tool.setuptools.package-dir]
+"cateyes" = "cateyes_dev"
+
+# Bundle the exported model files inside the package
+[tool.setuptools.package-data]
+cateyes = ["*.onnx", "*.onnx.data"]

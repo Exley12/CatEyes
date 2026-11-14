@@ -1,0 +1,28 @@
+# Full development environment (training, notebook and app)
+# Install with: pip install -r packages.txt (package_installer.sh does this for you)
+
+# Core numerics & data handling
+numpy
+
+# Machine learning / AI
+torch
+torchvision
+
+# Image handling
+pillow
+
+# Plotting & visualisation
+matplotlib
+tqdm
+
+# Model export / inference
+onnx
+onnxruntime
+
+# App backend (App/server.py)
+flask
+
+# Dev / interactive tooling (not imported in source, used as CLI/notebooks)
+jupyter
+ipython
+notebook

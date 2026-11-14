@@ -1,11 +1,39 @@
+# Python virtual environment
 .cateyes_venv/
+
+# Python bytecode caches
 __pycache__/
 *.pyc
+
+# Packaging and build output
+build/
+dist/
+*.egg-info/
+
+# Jupyter autosave folders
+.ipynb_checkpoints/
+
+# Training data (too large for git, see README for layout)
+Data/
+
+# Trained PyTorch checkpoints (only the exported .onnx model is committed)
+Models/checkpoints/
+*.pth
+
+# Grad-CAM heatmap output
+Models/gradcam_output/
+
+# Images, spreadsheets and logs
 *.png
 *.jpg
 *.jpeg
 *.csv
 *.log
-Data/
-Models/
-Evalutation/
+
+# Personal working notes and editor agents, kept locally only
+App/plan.txt
+.github/agents/
+
+# Player accounts and scores saved by the app at runtime
+App/accounts.json
+App/accounts.json.tmp

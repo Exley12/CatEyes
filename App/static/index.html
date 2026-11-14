@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CatEyes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  /* --- Colour palette --- */
+  :root {
+    /* Page background */
+    --bg: #10122b;
+    /* Drop zone background */
+    --bg2: #1a1d3f;
+    /* Main text colour */
+    --ink: #f4f2ff;
+    /* Highlight orange (title, scanline, drag hover) */
+    --accent: #ffb640;
+    /* Success green */
+    --good: #5dde7e;
+    /* Miss / error red */
+    --bad: #ff5d73;
+    /* Panel fill */
+    --panel: #22254e;
+    /* Dashed drop zone border */
+    --outline: #3b3f7a;
+  }
+
+  /* Reset browser default spacing and use border-box sizing everywhere */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  /* Let the page fill the full window height */
+  html, body { height: 100%; }
+
+  /* Pixel font, dark background, everything stacked in a centred column */
+  body {
+    font-family: "Press Start 2P", "Courier New", monospace;
+    background: var(--bg);
+    color: var(--ink);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    -webkit-font-smoothing: none;
+  }
+
+  /* --- Pixel starfield --- */
+  /* Full-screen layer behind everything that ignores clicks */
+  #stars { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+  /* A single square pixel star */
+  .star {
+    position: absolute;
+    width: 4px; height: 4px;
+    background: #8f95d9;
+    animation: twinkle 3s infinite;
+  }
+  /* Fade each star in and out */
+  @keyframes twinkle { 0%,100% { opacity: .2; } 50% { opacity: .9; } }
+
+  /* --- Header / score --- */
+  /* Title on the left, score on the right */
+  header {
+    z-index: 1;
+    width: 100%;
+    max-width: 640px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 16px 8px;
+  }
+  /* CATEYES title with a hard drop shadow */
+  h1 { font-size: 16px; letter-spacing: 2px; color: var(--accent); text-shadow: 3px 3px 0 #7a4a00; }
+  /* Small "SCORE" label */
+  #score-box { text-align: right; font-size: 10px; color: #8f95d9; }
+  /* The score number itself */
+  #score {
+    display: block;
+    font-size: 20px;
+    color: var(--ink);
+    margin-top: 6px;
+    transition: transform .15s;
+  }
+  /* Briefly enlarge and turn green when points are added */
+  #score.bump { transform: scale(1.35); color: var(--good); }
+
+  /* --- Main stage --- */
+  /* Centred column holding the drop zone and status text */
+  main {
+    z-index: 1;
+    flex: 1;
+    width: 100%;
+    max-width: 640px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 16px 32px;
+    gap: 20px;
+  }
+
+  /* Square dashed box that photos are dropped onto */
+  #dropzone {
+    width: 100%;
+    max-width: 420px;
+    aspect-ratio: 1;
+    border: 4px dashed var(--outline);
+    background: var(--bg2);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    cursor: pointer;
+    position: relative;
+    transition: border-color .15s, background .15s;
+    image-rendering: pixelated;
+  }
+  /* Highlight the box while a file is dragged over it */
+  #dropzone.dragover { border-color: var(--accent); background: #262a5c; }
+  /* Green border when a cat is found */
+  #dropzone.result-good { border-color: var(--good); }
+  /* Red border and a shake when there's no cat */
+  #dropzone.result-bad  { border-color: var(--bad); animation: shake .35s; }
+  /* Quick left-right wobble */
+  @keyframes shake {
+    0%,100% { transform: translateX(0); }
+    25% { transform: translateX(-8px); }
+    75% { transform: translateX(8px); }
+  }
+
+  /* Cat sprite, scaled up with crisp pixel edges */
+  #sprite img {
+    display: block;
+    width: 144px;
+    height: 144px;
+    image-rendering: pixelated;
+  }
+  /* Idle: gentle two-frame bob */
+  #sprite.bob { animation: bob 1.4s steps(2) infinite; }
+  /* Move up and back down */
+  @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+  /* Match: a single excited hop */
+  #sprite.happy { animation: hop .5s; }
+  /* Match: brighter, more saturated cat */
+  #sprite.happy img { filter: brightness(1.2) saturate(1.4); }
+  /* Jump up, dip slightly, then settle */
+  @keyframes hop {
+    0%,100% { transform: translateY(0); }
+    40% { transform: translateY(-24px); }
+    70% { transform: translateY(4px); }
+  }
+  /* Miss: greyed-out, dimmer cat */
+  #sprite.miss img { filter: grayscale(1) brightness(.75); }
+
+  /* Layer showing the uploaded photo while it's being scanned */
+  #preview-frame {
+    position: absolute;
+    inset: 0;
+    display: none;
+    overflow: hidden;
+  }
+  /* Only visible while loading */
+  #preview-frame.show { display: block; }
+  /* The uploaded photo, cropped to fill the box and slightly dimmed */
+  #preview {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    filter: saturate(.7) brightness(.85);
+  }
+  /* Glowing orange bar that sweeps over the photo */
+  #scanline {
+    position: absolute;
+    left: 0; right: 0;
+    height: 6px;
+    background: var(--accent);
+    box-shadow: 0 0 18px 4px rgba(255, 182, 64, .7);
+    animation: scan 1.2s linear infinite alternate;
+  }
+  /* Slide the scanline from top to bottom */
+  @keyframes scan { from { top: 0; } to { top: calc(100% - 6px); } }
+
+  /* Status message under the drop zone */
+  #status {
+    font-size: 13px;
+    min-height: 40px;
+    text-align: center;
+    line-height: 1.8;
+  }
+  /* Success text */
+  #status .good { color: var(--good); }
+  /* Miss / error text */
+  #status .bad  { color: var(--bad); }
+  /* Smaller secondary line */
+  #status .dim  { color: #8f95d9; font-size: 9px; display: block; margin-top: 8px; }
+
+  /* "Drag a photo here" instructions */
+  #hint { font-size: 8px; color: #8f95d9; text-align: center; line-height: 1.9; }
+
+  /* --- Floating +10 --- */
+  /* Points text that rises out of the drop zone */
+  .float-pts {
+    position: absolute;
+    left: 50%;
+    top: 40%;
+    transform: translateX(-50%);
+    font-size: 22px;
+    color: var(--good);
+    text-shadow: 3px 3px 0 #0a3d1c;
+    pointer-events: none;
+    animation: floatUp 1.2s forwards;
+    z-index: 5;
+  }
+  /* Drift upwards while fading out */
+  @keyframes floatUp {
+    from { opacity: 1; transform: translate(-50%, 0); }
+    to   { opacity: 0; transform: translate(-50%, -90px); }
+  }
+
+  /* --- Full-screen flash on success --- */
+  /* Invisible green overlay covering the whole window */
+  #flash {
+    position: fixed; inset: 0;
+    background: var(--good);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
+  /* Trigger a single quick flash */
+  #flash.go { animation: flashAnim .45s; }
+  /* Start half-visible and fade to nothing */
+  @keyframes flashAnim { 0% { opacity: .5; } 100% { opacity: 0; } }
+
+  /* Hide the real file input, the drop zone opens it instead */
+  input[type=file] { display: none; }
+
+  /* --- Player name in the header --- */
+  /* Looks like plain text, clicking it switches player */
+  #player {
+    display: block;
+    margin: 0 0 8px auto;
+    font: inherit;
+    font-size: 9px;
+    color: var(--ink);
+    background: none;
+    border: none;
+    cursor: pointer;
+    text-align: right;
+  }
+  #player:hover { color: var(--accent); }
+
+  /* --- Login box --- */
+  /* Dark overlay covering the whole page, above the flash and floating points */
+  #login {
+    position: fixed; inset: 0;
+    z-index: 10;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(8, 9, 24, .82);
+    padding: 16px;
+  }
+  /* Shown on page load and when switching player */
+  #login.show { display: flex; }
+  /* The small box itself */
+  .login-box {
+    width: 100%;
+    max-width: 320px;
+    background: var(--panel);
+    border: 4px solid var(--accent);
+    box-shadow: 6px 6px 0 #7a4a00;
+    padding: 24px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    text-align: center;
+  }
+  .login-title { font-size: 12px; color: var(--accent); line-height: 1.6; }
+  /* Name field, wide enough for 16 pixel-font characters */
+  #login-name {
+    width: 100%;
+    font: inherit;
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--bg);
+    border: 3px solid var(--outline);
+    padding: 12px 8px;
+    text-align: center;
+    outline: none;
+  }
+  #login-name:focus { border-color: var(--accent); }
+  /* Validation / server error under the field */
+  #login-error { font-size: 8px; color: var(--bad); min-height: 8px; line-height: 1.6; }
+  /* Chunky pixel button */
+  .login-box button {
+    font: inherit;
+    font-size: 12px;
+    color: var(--bg);
+    background: var(--accent);
+    border: none;
+    padding: 12px 28px;
+    cursor: pointer;
+    box-shadow: 3px 3px 0 #7a4a00;
+  }
+  .login-box button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #7a4a00; }
+  .login-box button:disabled { opacity: .6; cursor: default; }
+  .login-hint { font-size: 7px; color: #8f95d9; }
+
+  /* --- Leaderboard --- */
+  /* Fixed panel on the right of wide screens */
+  #board {
+    position: fixed;
+    top: 80px;
+    right: 24px;
+    width: 260px;
+    z-index: 1;
+    background: var(--panel);
+    border: 4px solid var(--outline);
+    padding: 16px 14px;
+  }
+  #board h2 { font-size: 10px; color: #8f95d9; text-align: center; margin-bottom: 14px; letter-spacing: 1px; }
+  #board-list { list-style: none; }
+  /* One row: rank, name, score */
+  #board-list li {
+    display: flex;
+    gap: 8px;
+    font-size: 9px;
+    line-height: 1;
+    padding: 7px 4px;
+  }
+  .rank { color: #8f95d9; width: 24px; flex-shrink: 0; }
+  /* Long names get cut off with an ellipsis rather than pushing the score out */
+  .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Scores in the highlight orange */
+  .pts { color: var(--accent); flex-shrink: 0; }
+  /* The current player's row */
+  #board-list li.me { background: #2e3266; }
+  /* Shown when nobody has played yet */
+  .board-empty { font-size: 8px; color: #8f95d9; text-align: center; padding: 6px 0; }
+
+  /* Narrow screens: the side panel would cover the drop zone, so it sits under it and the page scrolls */
+  @media (max-width: 1000px) {
+    body { overflow-y: auto; }
+    main { flex: none; }
+    #board {
+      position: static;
+      width: calc(100% - 32px);
+      max-width: 420px;
+      margin: 0 16px 32px;
+    }
+  }
+</style>
+</head>
+<body>
+  <!-- Background stars, filled in by the script below -->
+  <div id="stars"></div>
+  <!-- Green flash overlay shown when a cat is found -->
+  <div id="flash"></div>
+
+  <!-- Title and running score -->
+  <header>
+    <h1>CATEYES</h1>
+    <div id="score-box">
+      <!-- Who is playing; click to switch player -->
+      <button id="player" type="button" title="Switch player"></button>
+      SCORE<span id="score">0</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Drop zone: shows the cat when idle and the scanning photo while loading -->
+    <div id="dropzone">
+      <!-- Uploaded photo with the scanline sweeping over it -->
+      <div id="preview-frame">
+        <img id="preview" alt="">
+        <div id="scanline"></div>
+      </div>
+      <!-- Cat sprite, picked at random on page load -->
+      <div id="sprite" class="bob"></div>
+      <!-- Instructions -->
+      <div id="hint">DRAG A PHOTO HERE<br>OR TAP TO CHOOSE</div>
+    </div>
+    <!-- Result and loading messages -->
+    <div id="status">FIND THE CATS!</div>
+    <!-- Hidden file picker, opened by clicking the drop zone -->
+    <input type="file" id="file-input" accept="image/*">
+  </main>
+
+  <!-- Top players, kept on the server so it survives restarts -->
+  <aside id="board">
+    <h2>LEADERBOARD</h2>
+    <ol id="board-list"></ol>
+  </aside>
+
+  <!-- Name box shown when the page opens -->
+  <div id="login" class="show">
+    <form id="login-form" class="login-box" autocomplete="off">
+      <div class="login-title">WHO'S PLAYING?</div>
+      <input id="login-name" maxlength="16" spellcheck="false" placeholder="YOUR NAME" aria-label="Your name">
+      <div id="login-error"></div>
+      <button id="login-btn" type="submit">PLAY</button>
+      <div class="login-hint">NO PASSWORD NEEDED</div>
+    </form>
+  </div>
+
+<script>
+// Wrap everything in a function so no variables leak into the global scope
+(function () {
+  // Opt in to stricter JavaScript error checking
+  "use strict";
+
+  /* ---------- Cat sprite ----------
+     The server decodes every .piskel in App/Sprites/ (GET /sprites) and
+     one is picked at random per page load. Happy/miss looks come from
+     CSS filters on the same image, so the art stays consistent across
+     states. The embedded URI below (blue-yellow cat) is the fallback if
+     the fetch fails. */
+
+  // Fallback cat sprite (blue-yellow) embedded as a base64 PNG
+  var CAT_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABF0lEQVRYR+2R2w2DMAxFwyYRK3YOVkTZpJUjXeQ613mQVgiJ8wM4fpyYJVzMcvH8R+AmG0h7eMf1nGyr1j0AucErhbTFUGvE6KmlQSAN5ClN8nelkQXD8/sW85PVFgGNbgK0BASBjtfqNEUA2NtrjhuRIYKNC94WqgKs0QxsC1SA3R43AJ5cLY9twRWwhXE9PjNpLyV68uwWmgKsKdDNB/PmBHLDlTY+zjQkb04AkMYUkncjAWX9hb4V6Mkb3gCQQo09B628LgGBScxihwunBXIzdrtWzS8FBOTYb8aQgNArAVq5drhQBCwtiR684QINWkRCnqMix29xhgvuAQMigiejf0ttMGgmeGgZTc9QzVDyP3gEng18AN9b9yHZV9qhAAAAEGRlQkc5NzFDRENBRDA5NERBOUY5Qb9stAAAAABJRU5ErkJggg==";
+
+  /* ---------- Starfield ---------- */
+  // Container the stars get added to
+  var stars = document.getElementById("stars");
+  // Scatter 60 stars across the screen
+  for (var i = 0; i < 60; i++) {
+    // Make a new star element
+    var s = document.createElement("div");
+    // Give it the star styling
+    s.className = "star";
+    // Random horizontal position
+    s.style.left = Math.random() * 100 + "%";
+    // Random vertical position
+    s.style.top = Math.random() * 100 + "%";
+    // Random delay so the stars don't all twinkle in sync
+    s.style.animationDelay = (Math.random() * 3) + "s";
+    // Add it to the page
+    stars.appendChild(s);
+  }
+
+  /* ---------- Elements & state ---------- */
+  // Box that photos are dropped onto
+  var dropzone = document.getElementById("dropzone");
+  // Hidden file picker
+  var fileInput = document.getElementById("file-input");
+  // Holder for the cat sprite image
+  var sprite = document.getElementById("sprite");
+  // "Drag a photo here" instructions
+  var hint = document.getElementById("hint");
+  // Status message under the drop zone
+  var status = document.getElementById("status");
+  // Score number in the header
+  var scoreEl = document.getElementById("score");
+  // Layer that shows the uploaded photo while scanning
+  var previewFrame = document.getElementById("preview-frame");
+  // The uploaded photo itself
+  var preview = document.getElementById("preview");
+  // Full-screen green flash overlay
+  var flash = document.getElementById("flash");
+
+  // True while a photo is being checked, to block double uploads
+  var busy = false;
+  // Timer that alternates the loading message
+  var loadingTimer = null;
+
+  // Player name button in the header
+  var playerEl = document.getElementById("player");
+  // Login overlay and its parts
+  var loginEl = document.getElementById("login");
+  var loginForm = document.getElementById("login-form");
+  var loginName = document.getElementById("login-name");
+  var loginError = document.getElementById("login-error");
+  var loginBtn = document.getElementById("login-btn");
+  // Leaderboard rows
+  var boardList = document.getElementById("board-list");
+
+  // Who is playing (null until they've entered a name)
+  var playerName = null;
+  // The player's score, as stored on the server
+  var score = 0;
+  // Show the score on screen
+  scoreEl.textContent = score;
+  // Clear the old per-browser score from earlier versions of the page
+  try { localStorage.removeItem("cateyes-score"); } catch (e) {}
+
+  // Start with the embedded fallback cat
+  sprite.innerHTML = '<img src="' + CAT_URI + '" alt="cat">';
+
+  // Ask the server for every available cat sprite
+  fetch("/sprites")
+    // Parse the JSON response
+    .then(function (res) { return res.json(); })
+    .then(function (data) {
+      // List of sprite data URIs (empty if none came back)
+      var list = data.sprites || [];
+      // Only swap the cat if the server sent at least one sprite
+      if (list.length) {
+        // Pick one at random
+        sprite.querySelector("img").src = list[Math.floor(Math.random() * list.length)];
+      }
+    })
+    // Keep the embedded fallback cat if the request fails
+    .catch(function () { /* keep the embedded fallback cat */ });
+
+  // Switch the cat between its bob / happy / miss animations
+  function setSpriteState(state) {
+    // Clear whichever state it was in
+    sprite.classList.remove("bob", "happy", "miss");
+    // Apply the new state, if one was given
+    if (state) sprite.classList.add(state);
+  }
+
+  /* ---------- Account ----------
+     No passwords: the name box appears every time the page opens, and
+     entering a name either creates that account or continues it. The
+     server keeps scores in App/accounts.json and awards the points itself. */
+
+  // Open the name box, pre-filled with the last name used in this browser
+  function showLogin() {
+    // Use the current player, or the one remembered from last time
+    var last = playerName;
+    if (!last) { try { last = localStorage.getItem("cateyes-name"); } catch (e) {} }
+    loginName.value = last || "";
+    loginError.textContent = "";
+    loginEl.classList.add("show");
+    // Put the cursor in the field with the name selected, ready to type over
+    loginName.focus();
+    loginName.select();
+  }
+
+  // Sign in as the typed name
+  loginForm.addEventListener("submit", function (e) {
+    // Stay on the page instead of submitting the form normally
+    e.preventDefault();
+    var name = loginName.value.trim();
+    // Nothing typed
+    if (!name) { loginError.textContent = "TYPE A NAME FIRST"; return; }
+    // Stop double submits while waiting
+    loginBtn.disabled = true;
+    fetch("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name })
+    })
+      .then(function (res) {
+        return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+      })
+      .then(function (r) {
+        loginBtn.disabled = false;
+        // The server rejected the name
+        if (!r.ok) { loginError.textContent = (r.data && r.data.error || "TRY ANOTHER NAME").toUpperCase(); return; }
+        // Use the server's spelling, so "matt" joins the existing "Matt"
+        playerName = r.data.name;
+        score = r.data.score;
+        playerEl.textContent = playerName;
+        scoreEl.textContent = score;
+        // Remember the name so the box is pre-filled next time
+        try { localStorage.setItem("cateyes-name", playerName); } catch (e) {}
+        loginEl.classList.remove("show");
+        // Highlight the new player's row
+        refreshBoard();
+      })
+      .catch(function () {
+        loginBtn.disabled = false;
+        loginError.textContent = "CAN'T REACH THE SERVER";
+      });
+  });
+
+  // Clicking the player's name lets them switch to another one
+  playerEl.addEventListener("click", showLogin);
+  // While switching, clicking outside the box keeps the current player
+  loginEl.addEventListener("click", function (e) {
+    if (e.target === loginEl && playerName) loginEl.classList.remove("show");
+  });
+
+  /* ---------- Leaderboard ---------- */
+  // Fetch the top players and redraw the list
+  function refreshBoard() {
+    fetch("/leaderboard")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        var players = data.players || [];
+        // Clear the old rows
+        boardList.textContent = "";
+        // Nobody has played yet
+        if (!players.length) {
+          var empty = document.createElement("li");
+          empty.className = "board-empty";
+          empty.textContent = "NO PLAYERS YET";
+          boardList.appendChild(empty);
+          return;
+        }
+        players.forEach(function (p, i) {
+          var li = document.createElement("li");
+          // Highlight the current player
+          if (playerName && p.name.toLowerCase() === playerName.toLowerCase()) li.className = "me";
+          // Names are typed by players, so they only ever go in via textContent
+          var rank = document.createElement("span");
+          rank.className = "rank";
+          rank.textContent = (i + 1) + ".";
+          var name = document.createElement("span");
+          name.className = "name";
+          name.textContent = p.name;
+          name.title = p.name;
+          var pts = document.createElement("span");
+          pts.className = "pts";
+          pts.textContent = p.score;
+          li.appendChild(rank);
+          li.appendChild(name);
+          li.appendChild(pts);
+          boardList.appendChild(li);
+        });
+      })
+      // Keep showing the old list if the server can't be reached
+      .catch(function () {});
+  }
+  // Load it now and keep it updated with other players' scores
+  refreshBoard();
+  setInterval(refreshBoard, 10000);
+
+  /* ---------- UI states ---------- */
+  // Reset everything back to waiting for a photo
+  function showIdle() {
+    // Allow new uploads again
+    busy = false;
+    // Stop the loading message from cycling
+    clearInterval(loadingTimer);
+    // Hide the photo preview
+    previewFrame.classList.remove("show");
+    // Drop the old photo
+    preview.removeAttribute("src");
+    // Show the cat again
+    sprite.style.display = "";
+    // Show the instructions again
+    hint.style.display = "";
+    // Back to the idle bob
+    setSpriteState("bob");
+    // Default message
+    status.textContent = "FIND THE CATS!";
+    // Clear any green/red result border
+    dropzone.classList.remove("result-good", "result-bad");
+  }
+
+  // Show the photo being scanned while the server checks it
+  function showLoading(objectURL) {
+    // Block further uploads until this one finishes
+    busy = true;
+    // Clear any leftover result border
+    dropzone.classList.remove("result-good", "result-bad");
+    // Hide the cat
+    sprite.style.display = "none";
+    // Hide the instructions
+    hint.style.display = "none";
+    // Display the uploaded photo
+    preview.src = objectURL;
+    // Reveal the preview layer with its scanline
+    previewFrame.classList.add("show");
+
+    // The two loading messages to alternate between
+    var words = ["LOADING...", "MEOWING..."];
+    // Start on a random one
+    var w = Math.random() < 0.5 ? 0 : 1;
+    // Show the starting message
+    status.textContent = words[w];
+    // Flip to the other message every 0.9 seconds
+    loadingTimer = setInterval(function () {
+      // Toggle between 0 and 1
+      w = 1 - w;
+      // Show the new message
+      status.textContent = words[w];
+    }, 900);
+  }
+
+  // Show whether a cat was found
+  function showResult(isCat, newScore) {
+    // Stop the loading message
+    clearInterval(loadingTimer);
+    // Hide the photo preview
+    previewFrame.classList.remove("show");
+    // Bring the cat back
+    sprite.style.display = "";
+
+    // A cat was found
+    if (isCat) {
+      // Make the cat hop
+      setSpriteState("happy");
+      // Green border
+      dropzone.classList.add("result-good");
+      // Success message
+      status.innerHTML = '<span class="good">CAT FOUND! +10PTS</span>';
+
+      // The server has already added the points; show its total
+      if (typeof newScore === "number") score = newScore;
+      // Update the number on screen
+      scoreEl.textContent = score;
+      // Pop the score bigger
+      scoreEl.classList.add("bump");
+      // Shrink it back shortly after
+      setTimeout(function () { scoreEl.classList.remove("bump"); }, 300);
+
+      // Make the floating "+10" text
+      var pts = document.createElement("div");
+      // Give it the floating styling
+      pts.className = "float-pts";
+      // Set its text
+      pts.textContent = "+10";
+      // Add it inside the drop zone
+      dropzone.appendChild(pts);
+      // Remove it once its animation has finished
+      setTimeout(function () { pts.remove(); }, 1200);
+
+      // Reset the flash animation
+      flash.classList.remove("go");
+      // Force the browser to notice the reset so the animation can replay
+      void flash.offsetWidth; /* restart the animation */
+      // Play the flash
+      flash.classList.add("go");
+
+      // Show the new standings
+      refreshBoard();
+    } else {
+      // Grey out the cat
+      setSpriteState("miss");
+      // Red border with a shake
+      dropzone.classList.add("result-bad");
+      // Miss message
+      status.innerHTML = '<span class="bad">NO CAT HERE...</span><span class="dim">TRY ANOTHER PHOTO</span>';
+    }
+    // Go back to idle after a short pause
+    setTimeout(showIdle, 2200);
+  }
+
+  // Show an error message from the server or the browser
+  function showError(message) {
+    // Stop the loading message
+    clearInterval(loadingTimer);
+    // Hide the photo preview
+    previewFrame.classList.remove("show");
+    // Bring the cat back
+    sprite.style.display = "";
+    // Grey out the cat
+    setSpriteState("miss");
+    // Sleepy-cat headline with the specific error underneath
+    status.innerHTML = '<span class="bad">ZZZ... CATS ASLEEP</span><span class="dim">' + message + "</span>";
+    // Go back to idle after a slightly longer pause
+    setTimeout(showIdle, 3500);
+  }
+
+  /* ---------- Upload ---------- */
+  // Send a photo to the server and show the result
+  function submit(file) {
+    // Ignore new photos while one is already being checked, or before a name is entered
+    if (busy || !file || !playerName) return;
+    // Reject files that aren't images
+    if (file.type && file.type.indexOf("image/") !== 0) {
+      // Tell the user
+      showError("THAT'S NOT A PHOTO");
+      // Stop here
+      return;
+    }
+
+    // Temporary local URL so the photo can be previewed
+    var url = URL.createObjectURL(file);
+    // Switch to the scanning view
+    showLoading(url);
+    // Note when the request started
+    var started = Date.now();
+
+    // Form data to carry the file
+    var form = new FormData();
+    // Attach the photo under the name the server expects
+    form.append("image", file);
+    // Tell the server who to give the points to
+    form.append("name", playerName);
+
+    // Upload the photo to the prediction endpoint
+    fetch("/predict", { method: "POST", body: form })
+      .then(function (res) {
+        // Parse the JSON and keep track of whether the request succeeded
+        return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+      })
+      .then(function (r) {
+        /* Keep the scan animation on screen at least a moment */
+        var wait = Math.max(0, 1200 - (Date.now() - started));
+        // Wait out the remaining time before showing the result
+        setTimeout(function () {
+          // Free the temporary preview URL
+          URL.revokeObjectURL(url);
+          // Show the result if the server answered normally
+          if (r.ok) showResult(r.data.is_cat, r.data.score);
+          // Otherwise show the server's error message
+          else showError((r.data && r.data.error) || "SOMETHING WENT WRONG");
+        }, wait);
+      })
+      // The request itself failed (server down, network error, etc.)
+      .catch(function () {
+        // Free the temporary preview URL
+        URL.revokeObjectURL(url);
+        // Tell the user
+        showError("CAN'T REACH THE SERVER");
+      });
+  }
+
+  // Clicking the drop zone opens the file picker
+  dropzone.addEventListener("click", function () {
+    // Only if nothing is already being checked and someone is signed in
+    if (!busy && playerName) fileInput.click();
+  });
+  // A file was chosen from the picker
+  fileInput.addEventListener("change", function () {
+    // Upload it
+    submit(fileInput.files[0]);
+    // Clear the picker so choosing the same file again still triggers a change
+    fileInput.value = "";
+  });
+
+  // Highlight the drop zone while a file is dragged over it
+  ["dragenter", "dragover"].forEach(function (ev) {
+    dropzone.addEventListener(ev, function (e) {
+      // Stop the browser opening the file itself
+      e.preventDefault();
+      // Turn on the highlight
+      dropzone.classList.add("dragover");
+    });
+  });
+  // Remove the highlight when the file leaves or is dropped
+  ["dragleave", "drop"].forEach(function (ev) {
+    dropzone.addEventListener(ev, function (e) {
+      // Stop the browser opening the file itself
+      e.preventDefault();
+      // Turn off the highlight
+      dropzone.classList.remove("dragover");
+    });
+  });
+  // A file was dropped onto the zone
+  dropzone.addEventListener("drop", function (e) {
+    // Upload the first dropped file
+    submit(e.dataTransfer.files[0]);
+  });
+
+  /* Stray drops outside the zone shouldn't navigate away from the page */
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+  // Ask for a name as soon as the page opens
+  showLogin();
+})();
+</script>
+</body>
+</html>
